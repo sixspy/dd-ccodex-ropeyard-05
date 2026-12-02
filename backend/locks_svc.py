@@ -19,10 +19,18 @@ def acquire(conn: sqlite3.Connection, lock_key: str, holder: str, reason: str) -
         if row and row["holder"] != holder:
             raise RuleError(f"锁被占用: {lock_key} / {row['holder']}")
         return row  # type: ignore[return-value]
-    conn.execute(
-        "INSERT INTO yard_locks(lock_key,holder,reason,created_at) VALUES(?,?,?,?)",
-        (lock_key, holder, reason, _now()),
-    )
+    try:
+        conn.execute(
+            "INSERT INTO yard_locks(lock_key,holder,reason,created_at) VALUES(?,?,?,?)",
+            (lock_key, holder, reason, _now()),
+        )
+    except sqlite3.IntegrityError as e:
+        # 并发下另一路抢先插入同键锁：按占用处理，不允许穿透成 500
+        rival = conn.execute(
+            "SELECT * FROM yard_locks WHERE lock_key=?", (lock_key,)
+        ).fetchone()
+        rival_holder = row_dict(rival)["holder"] if rival else "其他工段"
+        raise RuleError(f"锁被占用: {lock_key} / {rival_holder}") from e
     return row_dict(conn.execute("SELECT * FROM yard_locks WHERE lock_key=?", (lock_key,)).fetchone())  # type: ignore[return-value]
 
 

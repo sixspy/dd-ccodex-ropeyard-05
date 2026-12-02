@@ -1,6 +1,7 @@
 """缆绳捻制业务不变量与分级口径。"""
 from __future__ import annotations
 
+import math
 from typing import Any
 
 
@@ -60,9 +61,14 @@ def assert_reel_belongs_run(reel: dict[str, Any] | None, run_id: int) -> None:
 def assert_cut_within_residual(reel: dict[str, Any] | None, cut_m: float) -> None:
     if not reel:
         raise RuleError("卷盘不存在")
-    if cut_m <= 0:
+    if not math.isfinite(float(cut_m)):
+        raise RuleError("裁切长度必须为有效有限数值")
+    if float(cut_m) <= 0:
         raise RuleError("裁切长度必须大于零")
-    if float(reel["residual_m"]) + 1e-9 < float(cut_m):
+    residual = float(reel["residual_m"])
+    if not math.isfinite(residual):
+        raise RuleError("卷盘余长数据异常，禁止裁切发运")
+    if residual + 1e-9 < float(cut_m):
         raise RuleError("裁切长度超过卷盘余长")
 
 

@@ -49,6 +49,23 @@ const ViewReelBay = {
         this.$emit("msg", e.message);
       }
     },
+    residualState(r) {
+      // 展示态只认后端台账真值：余长数字与状态同源，禁止本地伪造成功色
+      const residual = Number(r.residual_m);
+      if (!Number.isFinite(residual) || residual < 0) {
+        return { key: "bad", text: "余长异常" };
+      }
+      if (r.status === "已发运清空" || residual <= 0.01) {
+        return { key: "empty", text: "已发运清空" };
+      }
+      if (r.status === "部分发运") {
+        return { key: "partial", text: "部分发运" };
+      }
+      return { key: "ok", text: "余长充足" };
+    },
+    residualClass(r) {
+      return `residual-${this.residualState(r).key}`;
+    },
   },
   template: `
   <div>
@@ -72,11 +89,13 @@ const ViewReelBay = {
         <button class="btn" @click="create">建卷</button>
       </div>
       <table>
-        <thead><tr><th>卷盘</th><th>机次</th><th>长度</th><th>余长</th><th>状态</th><th>货位</th></tr></thead>
+        <thead><tr><th>卷盘</th><th>机次</th><th>长度</th><th>余长（米）</th><th>账实态</th><th>状态</th><th>货位</th></tr></thead>
         <tbody>
           <tr v-for="r in items" :key="r.id">
             <td>{{ r.reel_code }}</td><td>{{ r.run_id }}</td><td>{{ r.length_m }}</td>
-            <td>{{ r.residual_m }}</td><td>{{ r.status }}</td><td>{{ r.rack_bay }}</td>
+            <td><span :class="['residual-cell', residualClass(r)]">{{ r.residual_m }}</span></td>
+            <td><span class="tag" :class="residualState(r).key === 'bad' ? 'bad' : 'ok'">{{ residualState(r).text }}</span></td>
+            <td>{{ r.status }}</td><td>{{ r.rack_bay }}</td>
           </tr>
         </tbody>
       </table>

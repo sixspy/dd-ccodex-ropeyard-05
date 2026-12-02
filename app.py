@@ -1,14 +1,17 @@
 """ropeyard · 缆绳捻制台 FastAPI 入口。"""
 from __future__ import annotations
 
+import math
 import sqlite3
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from backend import (
     audit_svc,
@@ -67,12 +70,31 @@ def _user(authorization: str | None = None, x_token: str | None = None, write: b
 
 @app.exception_handler(RuleError)
 async def _rule_err(_: Request, exc: RuleError):
+    # 业务拒绝必须回滚整笔事务，避免全局长连接残留写锁与半截数据
+    conn().rollback()
     return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
 
 @app.exception_handler(PermissionError)
 async def _perm_err(_: Request, exc: PermissionError):
+    conn().rollback()
     return JSONResponse({"ok": False, "error": str(exc)}, status_code=401)
+
+
+@app.exception_handler(sqlite3.Error)
+async def _sqlite_err(_: Request, exc: sqlite3.Error):
+    # 数据库级错误同样回滚，防止连接带着写事务进入下一请求
+    conn().rollback()
+    return JSONResponse({"ok": False, "error": f"数据事务失败: {exc}"}, status_code=500)
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_err(_: Request, exc: RequestValidationError):
+    conn().rollback()
+    return JSONResponse(
+        {"ok": False, "error": "请求数值无效或不是有限数", "detail": jsonable_encoder(exc.errors())},
+        status_code=400,
+    )
 
 
 # ---- auth ----
@@ -486,6 +508,13 @@ class CutBody(BaseModel):
     dest: str
     note: str = ""
     mode: str = "formal"
+
+    @field_validator("cut_m")
+    @classmethod
+    def _cut_m_finite(cls, v: float) -> float:
+        if not math.isfinite(v):
+            raise ValueError("裁切长度必须为有效有限数值")
+        return v
 
 
 @app.post("/api/cut/orders")

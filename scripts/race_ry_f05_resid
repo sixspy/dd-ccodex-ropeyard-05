@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""ropeyard-05 并发双请求脚本：余长/裁切互斥复现与回归守门。
+
+用法（隔离模式，脚本与数据分目录）：
+  python3 -I scripts/race_ry_f05_resid            # 一次性复现，红则退出码 1
+  python3 -I scripts/race_ry_f05_resid --loop 20  # 重复 20 轮，揪时序抖动
+
+口径：reel 3 余长 2700，两路并发各切 2000（合计 4000 > 2700）。
+正确结果：恰一路成功、一路被业务拒绝；正式区只增一行；余长 = 700，不穿仓。
+"""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import threading
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from backend import cutship_svc, reel_svc  # noqa: E402
+from backend.db import bootstrap  # noqa: E402
+from backend.rules import RuleError  # noqa: E402
+
+REEL_ID = 3
+CUT_M = 2000.0
+EXPECTED_RESIDUAL = 2700.0 - CUT_M
+
+
+def _fresh_db() -> str:
+    tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+    tmp.close()
+    return tmp.name
+
+
+def _one_round(round_no: int) -> tuple[bool, str]:
+    os.environ["ROPEYARD_DB"] = _fresh_db()
+    conn = bootstrap()
+    before = float(reel_svc.get_reel(conn, REEL_ID)["residual_m"])
+    barrier = threading.Barrier(2)
+    outcomes: list[str] = []
+
+    def worker(actor: str, code: str) -> None:
+        c = bootstrap()
+        barrier.wait()
+        try:
+            cutship_svc.create_formal(c, f"{code}-{round_no}", REEL_ID, CUT_M, "争用仓", actor)
+            c.commit()
+            outcomes.append(f"{actor}:OK")
+        except RuleError:
+            c.rollback()
+            outcomes.append(f"{actor}:REJECT")
+        except Exception as e:  # noqa: BLE001
+            c.rollback()
+            outcomes.append(f"{actor}:ERR:{type(e).__name__}")
+
+    t1 = threading.Thread(target=worker, args=("actor-A", "CUT-RACE-A"))
+    t2 = threading.Thread(target=worker, args=("actor-B", "CUT-RACE-B"))
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+
+    check = bootstrap()
+    residual = float(reel_svc.get_reel(check, REEL_ID)["residual_m"])
+    formal_n = check.execute(
+        "SELECT COUNT(*) AS c FROM cut_orders WHERE reel_id=? AND is_shadow=0",
+        (REEL_ID,),
+    ).fetchone()["c"]
+    ok_n = len([o for o in outcomes if o.endswith(":OK")])
+    reject_n = len([o for o in outcomes if o.endswith(":REJECT")])
+    err_n = len([o for o in outcomes if ":ERR:" in o])
+
+    detail = (
+        f"round={round_no} before={before} outcomes={sorted(outcomes)} "
+        f"formal_rows={formal_n} residual={residual}"
+    )
+    healthy = (
+        ok_n == 1
+        and reject_n == 1
+        and err_n == 0
+        and formal_n == 1
+        and residual == EXPECTED_RESIDUAL
+        and residual >= 0
+    )
+    return healthy, detail
+
+
+def main() -> int:
+    loops = 20 if "--loop" in sys.argv else 1
+    if "--loop" in sys.argv:
+        i = sys.argv.index("--loop")
+        if i + 1 < len(sys.argv) and sys.argv[i + 1].isdigit():
+            loops = int(sys.argv[i + 1])
+
+    reds = 0
+    for r in range(1, loops + 1):
+        healthy, detail = _one_round(r)
+        flag = "GREEN" if healthy else "RED"
+        print(f"[{flag}] {detail}")
+        if not healthy:
+            reds += 1
+
+    print(f"---\nloops={loops} reds={reds}")
+    if reds:
+        print("VERDICT: RED — 余长裁切互斥第二路未拦，正式发运超余长落库")
+        return 1
+    print("VERDICT: GREEN — 双路互斥正确，超余长一路整笔拒绝、账实一致")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

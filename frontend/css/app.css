@@ -65,3 +65,13 @@ button.btn.warn { background: var(--warn); color: #2a1a05; }
 .tag.ok { background: #1f6b4f; }
 .tag.bad { background: #7a2f2f; }
 .tag.shadow { background: #6a4a1e; }
+/* 余长账实态：颜色只随后端真实余长/状态，不承载判定逻辑 */
+.residual-cell { font-weight: 700; padding: 2px 8px; border-radius: 6px; }
+.residual-ok { color: #88e0b0; background: rgba(61, 187, 143, 0.14); }
+.residual-partial { color: var(--warn); background: rgba(224, 164, 90, 0.14); }
+.residual-empty { color: var(--muted); background: rgba(154, 173, 194, 0.12); }
+.residual-bad { color: #ff9b9b; background: rgba(212, 100, 100, 0.18); }
+/* 裁切页同屏对账提示 */
+.cut-hint { margin: 8px 0 0; font-size: 0.85rem; }
+.cut-ok { color: #88e0b0; }
+.cut-bad { color: #ff9b9b; font-weight: 700; }
